@@ -7,10 +7,10 @@ preview_urls = false
 directory = "./public"
 binding = "ASSETS"
 run_worker_first = true
-# Replace placeholder with a FREE-plan KV namespace ID before deployment.
+# Dedicated ClipRadar KV namespace (CLIPRADAR_KV).
 [[kv_namespaces]]
 binding = "CLIPS"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "ae99ecd6e23243b38b7ac0a7c878e7a7"
 [triggers]
 crons = ["17 * * * *"]
 [vars]
