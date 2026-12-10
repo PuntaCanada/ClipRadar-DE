@@ -4,6 +4,8 @@ compatibility_date = "2026-12-01"
 workers_dev = true
 [assets]
 directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
 # Replace placeholder with a FREE-plan KV namespace ID before deployment.
 [[kv_namespaces]]
 binding = "CLIPS"
@@ -15,3 +17,6 @@ TWITCH_CHANNEL_IDS = ""
 BLOCKED_CLIPS = ""
 BLOCKED_CHANNELS = ""
 CONTACT_EMAIL = ""
+SITE_PUBLIC = "false"
+SITE_ORIGIN = ""
+# PREVIEW_PASSWORD: secret, at least 24 characters; no public access by default.
