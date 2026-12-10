@@ -1,16 +1,19 @@
 import {collect,TTL} from './core.mjs';
 import {render} from './render.mjs';
-const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src https://*.twitch.tv; frame-src https://clips.twitch.tv; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','permissions-policy':'camera=(), microphone=(), geolocation=()','cache-control':'no-store'};
+const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://*.twitch.tv; manifest-src 'self'; frame-src https://clips.twitch.tv; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','permissions-policy':'camera=(), microphone=(), geolocation=()','cache-control':'no-store'};
 export async function refresh(env,deps={}){
  const now=deps.now??Date.now();
  try{
+  const status=await env.CLIPS.get('status','json');
+  const slot=Math.floor(now/3600000);
+  if(status?.slot===slot||status?.retryAt>now)return null;
   const previous=await env.CLIPS.get('snapshot','json');
   const result=await collect(env,{...deps,now,previous});
   await env.CLIPS.put('snapshot',JSON.stringify(result),{expirationTtl:TTL/1000});
-  await env.CLIPS.put('status',JSON.stringify({state:result.failures?'partial':'ok',at:now}),{expirationTtl:TTL/1000});
+  await env.CLIPS.put('status',JSON.stringify({state:result.retryAt?'limited':result.failures?'partial':'ok',at:now,slot,retryAt:result.retryAt,requests:result.requests,channels:result.channels}),{expirationTtl:TTL/1000});
   return result;
- }catch{
-  await env.CLIPS.put('status',JSON.stringify({state:'error',at:now}),{expirationTtl:TTL/1000});
+ }catch(error){
+  try{await env.CLIPS.put('status',JSON.stringify({state:error?.retryAt?'limited':'error',at:now,slot:Math.floor(now/3600000),retryAt:error?.retryAt||0}),{expirationTtl:TTL/1000});}catch{console.warn('ClipRadar: status unavailable');}
   return null;
  }
 }
@@ -33,7 +36,7 @@ export default {
   if(!isPublic&&(url.protocol!=='https:'||!(await allowed(request,env))))return response('Geschützte Vorschau',401,{'www-authenticate':'Basic realm="ClipRadar Preview", charset="UTF-8"'});
   if(request.method!=='GET'&&request.method!=='HEAD')return response('Method not allowed',405);
   if(url.pathname==='/sitemap.xml'&&isPublic)return response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+origin.replaceAll('&','&amp;')+'/</loc></url></urlset>',200,{'content-type':'application/xml; charset=utf-8'});
-  if(['/style.css','/app.js'].includes(url.pathname)&&env.ASSETS){const asset=await env.ASSETS.fetch(request);return new Response(asset.body,{status:asset.status,headers:{...Object.fromEntries(asset.headers),...headers}});}
+  if(['/style.css','/app.js','/manifest.webmanifest','/icon.svg'].includes(url.pathname)&&env.ASSETS){const asset=await env.ASSETS.fetch(request);return new Response(asset.body,{status:asset.status,headers:{...Object.fromEntries(asset.headers),...headers}});}
   if(url.pathname!=='/')return response('Not found',404);
   let snapshot=null,status=null;try{[snapshot,status]=await Promise.all([env.CLIPS.get('snapshot','json'),env.CLIPS.get('status','json')]);}catch{status={state:'error'};}
   return new Response(request.method==='HEAD'?null:render(snapshot,status,{...env,SITE_PUBLIC:String(isPublic),SITE_ORIGIN:origin},Date.now(),url),{headers:{...headers,'content-type':'text/html; charset=utf-8'}});

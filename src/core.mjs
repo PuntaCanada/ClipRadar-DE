@@ -1,12 +1,25 @@
 export const HOUR = 3600000;
 export const TTL = 24 * HOUR;
 export const WINDOWS = {day:24,week:168,month:720,all:null};
+export const MAX_REQUESTS=24, MAX_POOL=600, DISCOVERY_INTERVAL=3*HOUR;
+export function rotate(pool,cursor,count){
+  const start=pool.indexOf(cursor);const i=start<0?0:start;
+  const ids=Array.from({length:Math.min(count,pool.length)},(_,j)=>pool[(i+j)%pool.length]);
+  return {ids,next:pool.length?pool[(i+ids.length)%pool.length]:null};
+}
+export function retryTime(headers,now){
+ const raw=headers.get('Ratelimit-Reset');const reset=raw&&/^\d+$/.test(raw)?Number(raw)*1000:0;
+ const retry=headers.get('Retry-After');const after=retry&&/^\d+$/.test(retry)?now+Number(retry)*1000:Date.parse(retry||'');
+ return Math.max(now+HOUR,Number.isFinite(reset)?reset:0,Number.isFinite(after)?after:0);
+}
 export const validId = x => typeof x === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(x);
 const numeric = x => typeof x === 'string' && /^\d{1,30}$/.test(x);
 export const escape = x => String(x ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function category(title){
-  if(/\b(fail|rage|pech|missgeschick|verloren|ausraster)\b/i.test(title)) return 'Fails';
-  if(/\b(lol|lmao|lustig|witzig|lachflash|haha|versprecher|wtf)\b/i.test(title)) return 'Humor-Hinweis';
+  if(/\b(fails?|rage|pech|missgeschick|verloren|ausraster|daneben|verpeilt|falsch gedrückt|selbsttor)\b/iu.test(title)) return 'Fails';
+  if(/\b(versprecher|verhaspelt|verlesen|falsch verstanden|wortwitz)\b/iu.test(title)) return 'Versprecher-Hinweis';
+  if(/\b(lachflash|lachanfall|lachkrampf|musste lachen|kann nicht mehr|hahaha+|haha)\b/iu.test(title)||/😂|🤣/u.test(title)) return 'Lachmoment-Hinweis';
+  if(/\b(lol|lmao|lustig|witzig|wtf|absurd|unerwartet|plot twist|ohne kontext)\b/iu.test(title)) return 'Humor-Hinweis';
   return 'Unsortiert';
 }
 export function thumbnail(value){
@@ -39,6 +52,19 @@ export function dedupe(rows){
   }
   return accepted;
 }
+// Keep each ranking represented within the bounded snapshot, rather than only trending.
+export function selectRanked(rows,now,limit=240){
+  const tie=(a,b)=>a.id.localeCompare(b.id);
+  const trending=[...rows].sort((a,b)=>b.score-a.score||tie(a,b));
+  const views=[...rows].sort((a,b)=>b.views-a.views||tie(a,b));
+  const lists=[trending,...[24,168,720].map(h=>views.filter(c=>c.created>=now-h*HOUR)),views];
+  const selected=new Map();const positions=lists.map(()=>0);
+  while(selected.size<limit){let advanced=false;for(let i=0;i<lists.length&&selected.size<limit;i++){
+    const list=lists[i];while(positions[i]<list.length&&selected.has(list[positions[i]].id))positions[i]++;
+    if(positions[i]<list.length){const c=list[positions[i]++];selected.set(c.id,c);advanced=true;}
+  }if(!advanced)break;}
+  return [...selected.values()].sort((a,b)=>b.score-a.score||tie(a,b));
+}
 export function fresh(snapshot,now=Date.now()){
   return snapshot&&Number.isFinite(snapshot.fetchedAt)&&snapshot.fetchedAt<=now&&now-snapshot.fetchedAt<TTL&&Array.isArray(snapshot.clips)?snapshot:null;
 }
@@ -54,39 +80,45 @@ export function embedUrl(id,host){
 export async function collect(env,{fetcher=fetch,now=Date.now(),previous=null}={}){
   if(!env.TWITCH_CLIENT_ID||!env.TWITCH_CLIENT_SECRET)throw Error('configuration');
   const tokenRes=await fetcher('https://id.twitch.tv/oauth2/token',{method:'POST',body:new URLSearchParams({client_id:env.TWITCH_CLIENT_ID,client_secret:env.TWITCH_CLIENT_SECRET,grant_type:'client_credentials'}),redirect:'error'});
-  if(!tokenRes.ok)throw Error('oauth '+tokenRes.status);
+  if(!tokenRes.ok){const error=Error('oauth '+tokenRes.status);if(tokenRes.status===429)error.retryAt=retryTime(tokenRes.headers,now);throw error;}
   const token=(await tokenRes.json()).access_token;if(typeof token!=='string'||!token)throw Error('oauth response');
-  let requests=1;
+  let requests=1,retryAt=0;
   async function helix(path,params,withCursor=false){
-    if(++requests>30)throw Error('request cap');
+    if(retryAt)throw Error('rate limited');
+    if(requests>=MAX_REQUESTS)throw Error('request cap');
+    requests++;
     const res=await fetcher('https://api.twitch.tv/helix/'+path+'?'+new URLSearchParams(params),{headers:{'Client-Id':env.TWITCH_CLIENT_ID,Authorization:'Bearer '+token},redirect:'error'});
+    if(res.status===429)retryAt=retryTime(res.headers,now);
     if(!res.ok)throw Error('helix '+res.status);
     const json=await res.json();if(!Array.isArray(json.data))throw Error('helix schema');return withCursor?json:json.data;
   }
   const fixed=[...new Set(String(env.TWITCH_CHANNEL_IDS||'').split(/[\s,]+/).filter(numeric))];
   const prev=fresh(previous,now);
-  let discoveryFailures=0,live=[];
-  if(!fixed.length){
-    try{const page=await helix('streams',{language:'de',first:'100'},true);live=page.data;
+  let discoveryFailures=0,live=[],discoveredAt=prev?.discoveredAt??null;
+  if(!fixed.length&&(!Number.isFinite(discoveredAt)||now-discoveredAt>=DISCOVERY_INTERVAL||!prev?.pool?.length)){
+    try{const page=await helix('streams',{language:'de',first:'100'},true);live=page.data;discoveredAt=now;
       if(page.pagination?.cursor){try{live.push(...await helix('streams',{language:'de',first:'100',after:page.pagination.cursor}));}catch{discoveryFailures++;}}
-    }catch{discoveryFailures++;if(!prev?.pool?.length)throw Error('stream discovery failed');}
+    }catch{discoveryFailures++;if(!prev?.pool?.length&&!retryAt)throw Error('stream discovery failed');}
   }
   const discovered=live.filter(x=>x.language==='de'&&numeric(x.user_id)).map(x=>x.user_id);
-  const pool=fixed.length?fixed:[...new Set([...(prev?.pool||[]).filter(numeric),...discovered])].slice(-300);
-  const channels=pool.length?Array.from({length:Math.min(4,pool.length)},(_,i)=>pool[(Math.floor(now/HOUR)*4+i)%pool.length]):[];
+  const pool=(fixed.length?fixed:[...new Set([...(prev?.pool||[]).filter(numeric),...discovered])].slice(-MAX_POOL)).filter(id=>!blocked({channel:id},env)).slice(0,MAX_POOL);
+  const recent=rotate(pool,prev?.recentCursor,6),deep=rotate(pool,prev?.deepCursor,2);
+  const channels=[...new Set([...recent.ids,...deep.ids])];
   const raw=[];let failures=discoveryFailures,successes=0;
   for(const id of channels){
-    for(const hours of Object.values(WINDOWS)){
+    for(const hours of [...(recent.ids.includes(id)?[WINDOWS.day,WINDOWS.week]:[]),...(deep.ids.includes(id)?[WINDOWS.month,WINDOWS.all]:[])]){
+      if(retryAt)break;
       const p={broadcaster_id:id,first:'12'};
       if(hours!==null){p.started_at=new Date(now-hours*HOUR).toISOString();p.ended_at=new Date(now).toISOString();}
       try{const items=await helix('clips',p);for(const x of items){const c=normalize(x,now);if(c&&c.channel===id&&!blocked(c,env))raw.push(c);}successes++;}catch{failures++;}
     }
   }
-  if(failures&&!successes&&channels.length)throw Error('all clip requests failed');
+  if(failures&&!successes&&channels.length&&!retryAt)throw Error('all clip requests failed');
   // Previously visible clips are revalidated by exact ID, never inferred deleted from a ranking omission.
   const prevMap=new Map((prev?.clips||[]).map(c=>[c.id,c]));
   const seen=new Set(raw.map(c=>c.id));const pending=[...prevMap.keys()].filter(id=>validId(id)&&!seen.has(id)&&!blocked(prevMap.get(id),env)).slice(0,240);
   for(let i=0;i<pending.length;i+=100){const batch=pending.slice(i,i+100);try{const p=new URLSearchParams();for(const id of batch)p.append('id',id);const check=await helix('clips',p);const requested=new Set(batch);for(const x of check){const c=normalize(x,now);if(c&&requested.has(c.id)&&!blocked(c,env))raw.push(c);}}catch{failures++;for(const id of batch){const c=prevMap.get(id);const checkedAt=c.checkedAt??prev.fetchedAt;if(now-checkedAt<TTL&&checkedAt<=now)raw.push({...c,checkedAt});}}}
-  const clips=dedupe(raw).map(c=>{const old=prevMap.get(c.id);return {...c,score:c.checkedAt===now?viral(c,old,now,old?.checkedAt??prev?.fetchedAt):Number.isFinite(c.score)?c.score:viral(c,null,now,undefined)};}).sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id)).slice(0,240);
-  return {fetchedAt:now,clips,pool,channels:channels.length,requests,failures,successes};
+  const ranked=dedupe(raw).map(c=>{const old=prevMap.get(c.id);return {...c,score:c.checkedAt===now?viral(c,old,now,old?.checkedAt??prev?.fetchedAt):Number.isFinite(c.score)?c.score:viral(c,null,now,undefined)};});
+  const clips=selectRanked(ranked,now);
+  return {fetchedAt:now,clips,pool,channels:channels.length,requests,failures,successes,retryAt,discoveredAt,recentCursor:retryAt?prev?.recentCursor??null:recent.next,deepCursor:retryAt?prev?.deepCursor??null:deep.next};
 }

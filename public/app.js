@@ -1,14 +1,15 @@
 const $=s=>document.querySelector(s);
 const grid=$('#grid'),cards=[...grid.querySelectorAll('.clip')];
 let favorites=new Set(),period='trending',limit=24,thumbnails=false;
-try{const saved=JSON.parse(localStorage.getItem('clipradar-favorites')||'[]');if(Array.isArray(saved))favorites=new Set(saved.filter(x=>typeof x==='string').slice(0,1000));}catch{}
+try{const saved=JSON.parse(localStorage.getItem('clipradar-favorites')||'[]');if(Array.isArray(saved))favorites=new Set(saved.filter(x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(x)).slice(0,1000));}catch{}
 function save(){try{localStorage.setItem('clipradar-favorites',JSON.stringify([...favorites].slice(0,1000)));}catch{}}
 function mark(c){const b=c.querySelector('.favorite'),yes=favorites.has(c.dataset.id);b.setAttribute('aria-pressed',String(yes));b.textContent=yes?'★ Gemerkt':'☆ Merken';}
 function show(){
  const now=Number(grid.dataset.now),h={day:24,week:168,month:720}[period];const search=$('#search').value.toLocaleLowerCase('de'),cat=$('#category').value,ch=$('#channel').value;
- const selected=cards.filter(c=>(!h||Number(c.dataset.created)>=now-h*3600000)&&(period!=='favorites'||favorites.has(c.dataset.id))&&(!cat||c.dataset.category===cat)&&(!ch||c.dataset.channel===ch)&&c.textContent.toLocaleLowerCase('de').includes(search));
+ const selected=cards.filter(c=>(!h||Number(c.dataset.created)>=now-h*3600000)&&(period!=='favorites'||favorites.has(c.dataset.id))&&(!cat||c.dataset.category===cat)&&(!ch||c.dataset.channel===ch)&&(c.querySelector('h2').textContent+' '+c.dataset.name).toLocaleLowerCase('de').includes(search.trim()));
  selected.sort((a,b)=>Number(b.dataset[period==='trending'?'score':'views'])-Number(a.dataset[period==='trending'?'score':'views'])||a.dataset.id.localeCompare(b.dataset.id));
- const visible=new Set(selected.slice(0,limit));for(const c of cards){c.hidden=!visible.has(c);if(c.hidden)stop(c);mark(c);syncThumbnail(c);}for(const c of selected)grid.append(c);
+ const visible=new Set(selected.slice(0,limit));for(const c of cards){c.hidden=!visible.has(c);if(c.hidden)stop(c);mark(c);syncThumbnail(c);}for(const [i,c] of selected.entries()){c.querySelector('.rank').textContent='#'+(i+1);grid.append(c);}
+ const missing=favorites.size-cards.filter(c=>favorites.has(c.dataset.id)).length;const notice=$('#missing-favorites');notice.hidden=period!=='favorites'||missing===0;notice.textContent=missing+' gespeicherte Favoriten derzeit nicht verfügbar. Sie bleiben lokal gemerkt.';
  $('#empty').hidden=selected.length>0;$('#count').textContent=selected.length+' Clips in dieser Auswahl.';$('#more').hidden=selected.length<=limit;$('#random').disabled=selected.length===0;return selected;
 }
 function syncThumbnail(c){const box=c.querySelector('.visual'),old=box.querySelector('img');if(!thumbnails||c.hidden){old?.remove();return;}if(old||!box.dataset.thumbnail)return;const img=document.createElement('img');img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';img.src=box.dataset.thumbnail;img.addEventListener('error',()=>img.remove(),{once:true});box.prepend(img);}
@@ -22,11 +23,11 @@ function play(c){
  const u=new URL('https://clips.twitch.tv/embed');u.searchParams.set('clip',c.dataset.id);u.searchParams.set('parent',location.hostname);u.searchParams.set('autoplay','false');f.src=u.href;
  c.querySelector('.play').hidden=true;box.append(f);
 }
-for(const c of cards){c.querySelector('.play').addEventListener('click',()=>play(c));c.querySelector('.favorite').addEventListener('click',()=>{if(favorites.has(c.dataset.id))favorites.delete(c.dataset.id);else if(favorites.size<1000)favorites.add(c.dataset.id);save();show();});}
+for(const c of cards){c.querySelector('.play').addEventListener('click',()=>play(c));c.querySelector('.favorite').addEventListener('click',()=>{if(favorites.has(c.dataset.id))favorites.delete(c.dataset.id);else if(favorites.size<1000)favorites.add(c.dataset.id);save();show();if(c.hidden)document.querySelector('[data-period=favorites]').focus();});}
 for(const b of document.querySelectorAll('[data-period]'))b.addEventListener('click',()=>{period=b.dataset.period;limit=24;for(const x of document.querySelectorAll('[data-period]'))x.setAttribute('aria-pressed',String(x===b));show();});
 for(const s of ['#search','#category','#channel'])$(s).addEventListener('input',()=>{limit=24;show();});
 $('#random').addEventListener('click',()=>{const all=show();if(!all.length)return;const i=Math.floor(Math.random()*all.length);limit=Math.max(limit,i+1);show();all[i].scrollIntoView({block:'center'});all[i].querySelector('.play').focus();});
 $('#more').addEventListener('click',()=>{limit+=24;show();});$('#clear').addEventListener('click',()=>{favorites.clear();try{localStorage.removeItem('clipradar-favorites');}catch{}show();});
-$('#toplink').addEventListener('click',e=>{e.preventDefault();window.scrollTo(0,0);});
+$('#toplink').addEventListener('click',e=>{e.preventDefault();window.scrollTo(0,0);document.querySelector('.brand').focus({preventScroll:true});});
 window.addEventListener('resize',()=>{for(const c of cards)if(c.querySelector('.visual').clientWidth<400)stop(c);});
 const initial=show();const selected=initial.findIndex(c=>c.dataset.id===grid.dataset.selected);if(selected>=0){limit=Math.max(limit,selected+1);show();initial[selected].scrollIntoView({block:'center'});initial[selected].querySelector('.play').focus();}
