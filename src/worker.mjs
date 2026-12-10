@@ -1,6 +1,7 @@
 import {collect,TTL} from './core.mjs';
 import {render} from './render.mjs';
 import {oauthTest} from './oauth-test.mjs';
+import {clipTest} from './clip-test.mjs';
 import {publicOrigin,diagnostics,legalPage} from './release.mjs';
 export {publicOrigin} from './release.mjs';
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://*.twitch.tv; manifest-src 'self'; frame-src https://clips.twitch.tv; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','permissions-policy':'camera=(), microphone=(), geolocation=()','cache-control':'no-store'};
@@ -31,6 +32,7 @@ export default {
  async fetch(request,env){
   const url=new URL(request.url);const origin=publicOrigin(env);const isPublic=origin===url.origin;const headers={...HEADERS,...(!isPublic?{'x-robots-tag':'noindex, nofollow'}:{})};
   const response=(body,code=200,extra={})=>new Response(request.method==='HEAD'?null:body,{status:code,headers:{...headers,...extra}});
+  if(url.pathname==='/_clip-test')return clipTest(request,env,{allowed,response});
   if(url.pathname==='/_oauth-test')return oauthTest(request,env,{allowed,response});
   if(url.pathname==='/_status'){
    const privateHeaders={'x-robots-tag':'noindex, nofollow'};
@@ -43,7 +45,7 @@ export default {
   if(!isPublic&&(url.protocol!=='https:'||!(await allowed(request,env))))return response('Geschützte Vorschau',401,{'www-authenticate':'Basic realm="ClipRadar Preview", charset="UTF-8"'});
   if(request.method!=='GET'&&request.method!=='HEAD')return response('Method not allowed',405);
   if(url.pathname==='/sitemap.xml'&&isPublic)return response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+origin.replaceAll('&','&amp;')+'/</loc></url></urlset>',200,{'content-type':'application/xml; charset=utf-8'});
-  if(['/style.css','/app.js','/manifest.webmanifest','/icon.svg'].includes(url.pathname)&&env.ASSETS){const asset=await env.ASSETS.fetch(request);return new Response(asset.body,{status:asset.status,headers:{...Object.fromEntries(asset.headers),...headers}});}
+  if(['/style.css','/app.js','/manifest.webmanifest','/icon.svg','/clip-test.js'].includes(url.pathname)&&env.ASSETS){const asset=await env.ASSETS.fetch(request);return new Response(asset.body,{status:asset.status,headers:{...Object.fromEntries(asset.headers),...headers}});}
   if(['/impressum','/datenschutz'].includes(url.pathname))return response(legalPage(url.pathname,env,isPublic),200,{'content-type':'text/html; charset=utf-8'});
   if(url.pathname!=='/')return response('Not found',404);
   let snapshot=null,status=null;try{[snapshot,status]=await Promise.all([env.CLIPS.get('snapshot','json'),env.CLIPS.get('status','json')]);}catch{status={state:'error'};}
