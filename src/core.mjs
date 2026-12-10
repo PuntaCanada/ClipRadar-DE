@@ -77,7 +77,7 @@ export function embedUrl(id,host){
   if(!validId(id)||!/^[a-z0-9.-]+$/i.test(host))throw Error('Ungültiger Embed');
   return 'https://clips.twitch.tv/embed?'+new URLSearchParams({clip:id,parent:host,autoplay:'false'});
 }
-export async function collect(env,{fetcher=fetch,now=Date.now(),previous=null}={}){
+export async function collect(env,{fetcher=(...args)=>globalThis.fetch(...args),now=Date.now(),previous=null}={}){
   if(!env.TWITCH_CLIENT_ID||!env.TWITCH_CLIENT_SECRET)throw Error('configuration');
   const tokenRes=await fetcher('https://id.twitch.tv/oauth2/token',{method:'POST',body:new URLSearchParams({client_id:env.TWITCH_CLIENT_ID,client_secret:env.TWITCH_CLIENT_SECRET,grant_type:'client_credentials'}),redirect:'error'});
   if(!tokenRes.ok){const error=Error('oauth '+tokenRes.status);if(tokenRes.status===429)error.retryAt=retryTime(tokenRes.headers,now);throw error;}
