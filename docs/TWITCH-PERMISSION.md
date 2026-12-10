@@ -1,6 +1,6 @@
-# Entwurf – Twitch-Nutzungsfreigabe
+# Twitch-Nutzungsfreigabe – Anfrage und Entwurf
 
-Status: Nicht versendet. Keine Geheimnisse, Nutzerdaten oder Clip-Beispiele übermitteln. Schriftliche Antwort von Twitch bzw. erforderliche Rechteinhaber-Freigaben dokumentieren; keine bloße Forumsmeinung als Freigabe werten.
+Status (10.12.2026): Betreiber bestätigt Versand über das offizielle Twitch-Kontaktformular; Antwort und Ticketnummer noch nicht nachgewiesen. Der folgende Text ist der ursprüngliche Entwurf, nicht die wortgetreue Kopie des abgeschickten Formulars. Keine Geheimnisse, Nutzerdaten oder Clip-Beispiele übermitteln. Schriftliche Antwort von Twitch bzw. erforderliche Rechteinhaber-Freigaben dokumentieren; keine bloße Forumsmeinung als Freigabe werten.
 
 Offizielle Kontaktwege: https://dev.twitch.tv/support/ und https://help.twitch.tv/s/contactsupport
 
@@ -24,3 +24,7 @@ The website remains password-protected, and scheduled data collection and public
 
 Thank you.
 ClipRadar DE
+
+## Versandprotokoll
+
+10.12.2026 – Versand durch Betreiber bestätigt. Vorbereiteter Formularbetreff: API and Embed Permissions – ClipRadar DE. Kategorie General / Terms of Service, Guidelines, and DMCA / Different question about terms or guidelines. Inhalt: automatisierte stündliche Metadatenabrufe, bis zu 24 Stunden Cache, Titel/Kanalnamen/Aufrufzahlen/Original-Thumbnails, Tages-/Wochen-/Monatsrankings, öffentliches kostenloses Portal mit offiziellen Embeds, mögliche spätere Werbung/Sponsoring und weitere Rechteinhaber-Genehmigungen. Bitte um Weiterleitung an zuständiges Developer- oder Rechtsteam. Kein Wortlaut der tatsächlich abgeschickten Eingabe unabhängig verifiziert. Keine Ticketnummer vorliegend. Schriftliche Klärung bleibt ausstehend; Sammlung und Veröffentlichung bleiben deaktiviert. Keine private Korrespondenz oder persönlichen Daten im öffentlichen Repository ablegen.
