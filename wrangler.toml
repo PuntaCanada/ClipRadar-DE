@@ -2,6 +2,7 @@ name = "clipradar-de"
 main = "src/worker.mjs"
 compatibility_date = "2026-12-01"
 workers_dev = true
+preview_urls = false
 [assets]
 directory = "./public"
 binding = "ASSETS"
@@ -17,6 +18,11 @@ TWITCH_CHANNEL_IDS = ""
 BLOCKED_CLIPS = ""
 BLOCKED_CHANNELS = ""
 CONTACT_EMAIL = ""
+INGEST_ENABLED = "false"
+DATA_USE_APPROVED = "false"
+RELEASE_APPROVED = "false"
 SITE_PUBLIC = "false"
 SITE_ORIGIN = ""
 # PREVIEW_PASSWORD: secret, at least 24 characters; no public access by default.
+
+# IMPRINT_TEXT and PRIVACY_TEXT: operator-approved plain text configured in dashboard, not Git.
