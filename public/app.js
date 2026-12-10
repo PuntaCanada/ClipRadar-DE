@@ -1,0 +1,30 @@
+const $=s=>document.querySelector(s);
+const grid=$('#grid'),cards=[...grid.querySelectorAll('.clip')];
+let favorites=new Set(),period='trending',limit=24;
+try{const saved=JSON.parse(localStorage.getItem('clipradar-favorites')||'[]');if(Array.isArray(saved))favorites=new Set(saved.filter(x=>typeof x==='string').slice(0,1000));}catch{}
+function save(){try{localStorage.setItem('clipradar-favorites',JSON.stringify([...favorites].slice(0,1000)));}catch{}}
+function mark(c){const b=c.querySelector('.favorite'),yes=favorites.has(c.dataset.id);b.setAttribute('aria-pressed',String(yes));b.textContent=yes?'★ Gemerkt':'☆ Merken';}
+function show(){
+ const now=Number(grid.dataset.now),h={day:24,week:168,month:720}[period];const search=$('#search').value.toLocaleLowerCase('de'),cat=$('#category').value,ch=$('#channel').value;
+ const selected=cards.filter(c=>(!h||Number(c.dataset.created)>=now-h*3600000)&&(period!=='favorites'||favorites.has(c.dataset.id))&&(!cat||c.dataset.category===cat)&&(!ch||c.dataset.channel===ch)&&c.textContent.toLocaleLowerCase('de').includes(search));
+ selected.sort((a,b)=>Number(b.dataset[period==='trending'?'score':'views'])-Number(a.dataset[period==='trending'?'score':'views'])||a.dataset.id.localeCompare(b.dataset.id));
+ const visible=new Set(selected.slice(0,limit));for(const c of cards){c.hidden=!visible.has(c);if(c.hidden)stop(c);mark(c);}for(const c of selected)grid.append(c);
+ $('#empty').hidden=selected.length>0;$('#count').textContent=selected.length+' Clips in dieser Auswahl.';$('#more').hidden=selected.length<=limit;$('#random').disabled=selected.length===0;return selected;
+}
+function stop(c){const frame=c.querySelector('iframe');if(frame){frame.remove();c.querySelector('.play').hidden=false;}}
+function play(c){
+ if(c.querySelector('iframe'))return;
+ const box=c.querySelector('.visual');if(box.clientWidth<400){window.location.assign('https://clips.twitch.tv/'+encodeURIComponent(c.dataset.id));return;}
+ for(const other of cards)stop(other);
+ const f=document.createElement('iframe');f.title='Offizieller Twitch-Player';f.width='400';f.height='300';f.allowFullscreen=true;f.referrerPolicy='strict-origin-when-cross-origin';
+ const u=new URL('https://clips.twitch.tv/embed');u.searchParams.set('clip',c.dataset.id);u.searchParams.set('parent',location.hostname);u.searchParams.set('autoplay','false');f.src=u.href;
+ c.querySelector('.play').hidden=true;box.append(f);
+}
+for(const c of cards){c.querySelector('.play').addEventListener('click',()=>play(c));c.querySelector('.favorite').addEventListener('click',()=>{if(favorites.has(c.dataset.id))favorites.delete(c.dataset.id);else if(favorites.size<1000)favorites.add(c.dataset.id);save();show();});}
+for(const b of document.querySelectorAll('[data-period]'))b.addEventListener('click',()=>{period=b.dataset.period;limit=24;for(const x of document.querySelectorAll('[data-period]'))x.setAttribute('aria-pressed',String(x===b));show();});
+for(const s of ['#search','#category','#channel'])$(s).addEventListener('input',()=>{limit=24;show();});
+$('#random').addEventListener('click',()=>{const all=show();if(!all.length)return;const i=Math.floor(Math.random()*all.length);limit=Math.max(limit,i+1);show();all[i].scrollIntoView({block:'center'});all[i].querySelector('.play').focus();});
+$('#more').addEventListener('click',()=>{limit+=24;show();});$('#clear').addEventListener('click',()=>{favorites.clear();try{localStorage.removeItem('clipradar-favorites');}catch{}show();});
+$('#toplink').addEventListener('click',e=>{e.preventDefault();window.scrollTo(0,0);});
+window.addEventListener('resize',()=>{for(const c of cards)if(c.querySelector('.visual').clientWidth<400)stop(c);});
+const initial=show();const selected=initial.findIndex(c=>c.dataset.id===grid.dataset.selected);if(selected>=0){limit=Math.max(limit,selected+1);show();initial[selected].scrollIntoView({block:'center'});initial[selected].querySelector('.play').focus();}
