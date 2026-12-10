@@ -39,3 +39,7 @@ Stand: 10.12.2026. Nur dieses Projekt. Kein neuer Runner, kein kostenpflichtiger
 - https://developers.cloudflare.com/workers/configuration/secrets/ (Secrets)
 - https://developers.cloudflare.com/workers/static-assets/routing/worker-script/ (Worker zuerst, auch bei statischen Assets)
 - https://www.gesetze-im-internet.de/ddg/__5.html und https://www.gesetze-im-internet.de/ttdsg/__25.html (Prüfpunkte, keine Rechtsfreigabe)
+
+## Geschützter OAuth-Verbindungstest
+
+`/_oauth-test` ist nur über HTTPS mit dem Vorschau-Login erreichbar, solange `SITE_PUBLIC` und `INGEST_ENABLED` nicht aktiviert sind. GET und HEAD lösen keinen Twitch-Aufruf aus. Ein expliziter gleich-origin POST fordert einmalig ein App-Token über den offiziellen Client-Credentials-Endpunkt an. Token und Zugangsdaten werden weder gespeichert noch ausgegeben; keine Clip-Abfragen und keine Freigabeänderung. Ein separater KV-Zeitstempel mit 15 Minuten TTL begrenzt Wiederholungen bestmöglich (KV ist nicht atomar). Bei nicht erreichbarem KV wird der Test nicht ausgeführt. Nur feste, bereinigte Ergebnisnachrichten; maximal eine externe Anfrage pro Test. Der Test bestätigt ausschließlich OAuth, nicht die Zulässigkeit oder Funktionsfähigkeit der späteren Clip-Sammlung. Lokale Regression und Syntaxprüfung erfolgreich; echter Twitch-Test und Live-Routenprüfung erst nach Cloudflare-Deployment.

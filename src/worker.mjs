@@ -1,5 +1,6 @@
 import {collect,TTL} from './core.mjs';
 import {render} from './render.mjs';
+import {oauthTest} from './oauth-test.mjs';
 import {publicOrigin,diagnostics,legalPage} from './release.mjs';
 export {publicOrigin} from './release.mjs';
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://*.twitch.tv; manifest-src 'self'; frame-src https://clips.twitch.tv; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','permissions-policy':'camera=(), microphone=(), geolocation=()','cache-control':'no-store'};
@@ -30,6 +31,7 @@ export default {
  async fetch(request,env){
   const url=new URL(request.url);const origin=publicOrigin(env);const isPublic=origin===url.origin;const headers={...HEADERS,...(!isPublic?{'x-robots-tag':'noindex, nofollow'}:{})};
   const response=(body,code=200,extra={})=>new Response(request.method==='HEAD'?null:body,{status:code,headers:{...headers,...extra}});
+  if(url.pathname==='/_oauth-test')return oauthTest(request,env,{allowed,response});
   if(url.pathname==='/_status'){
    const privateHeaders={'x-robots-tag':'noindex, nofollow'};
    if(request.method!=='GET'&&request.method!=='HEAD')return response('Method not allowed',405,privateHeaders);
