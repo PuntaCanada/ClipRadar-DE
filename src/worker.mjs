@@ -1,10 +1,11 @@
 import {collect,TTL} from './core.mjs';
 import {render} from './render.mjs';
+import {privatePilotReady} from './quality.mjs';
 import {oauthTest} from './oauth-test.mjs';
 import {clipTest} from './clip-test.mjs';
 import {publicOrigin,diagnostics,legalPage} from './release.mjs';
 export {publicOrigin} from './release.mjs';
-const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://*.twitch.tv; manifest-src 'self'; frame-src https://clips.twitch.tv; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','permissions-policy':'camera=(), microphone=(), geolocation=()','cache-control':'no-store'};
+const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://*.twitch.tv https://static-cdn.jtvnw.net; manifest-src 'self'; frame-src https://clips.twitch.tv; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','permissions-policy':'camera=(), microphone=(), geolocation=()','cache-control':'no-store'};
 export async function refresh(env,deps={}){
  const now=deps.now??Date.now();
  try{
@@ -28,7 +29,7 @@ async function allowed(request,env){
  const a=await digest(secret),b=await digest(supplied);let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;
 }
 export default {
- async scheduled(_event,env,ctx){if(env.INGEST_ENABLED==='true'&&env.DATA_USE_APPROVED==='true')ctx.waitUntil(refresh(env));},
+ async scheduled(_event,env,ctx){if(env.INGEST_ENABLED==='true'&&env.DATA_USE_APPROVED==='true'&&(privatePilotReady(env)||(env.INGEST_MODE==='full'&&publicOrigin(env))))ctx.waitUntil(refresh(env));},
  async fetch(request,env){
   const url=new URL(request.url);const origin=publicOrigin(env);const isPublic=origin===url.origin;const headers={...HEADERS,...(!isPublic?{'x-robots-tag':'noindex, nofollow'}:{})};
   const response=(body,code=200,extra={})=>new Response(request.method==='HEAD'?null:body,{status:code,headers:{...headers,...extra}});

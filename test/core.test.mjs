@@ -2,7 +2,7 @@ import {test} from 'node:test';import assert from 'node:assert/strict';
 import {normalize,dedupe,viral,collect,embedUrl,fresh,TTL,HOUR,rotate,category,MAX_REQUESTS,selectRanked} from '../src/core.mjs';import {render} from '../src/render.mjs';import worker,{refresh} from '../src/worker.mjs';
 const now=Date.parse('2026-12-10T00:00:00Z');
 // Synthetic approved deployment configuration for public-mode tests only.
-const approved={RELEASE_APPROVED:'true',INGEST_ENABLED:'true',DATA_USE_APPROVED:'true',PREVIEW_PASSWORD:'test-preview-only-1234567890',TWITCH_CLIENT_ID:'test-client',TWITCH_CLIENT_SECRET:'test-secret',CONTACT_EMAIL:'test@example.invalid',IMPRINT_TEXT:'Synthetic operator information for testing only, not for publication.',PRIVACY_TEXT:'Synthetic privacy information for testing only, not for publication.'};
+const approved={INGEST_MODE:'full',RELEASE_APPROVED:'true',INGEST_ENABLED:'true',DATA_USE_APPROVED:'true',PREVIEW_PASSWORD:'test-preview-only-1234567890',TWITCH_CLIENT_ID:'test-client',TWITCH_CLIENT_SECRET:'test-secret',CONTACT_EMAIL:'test@example.invalid',IMPRINT_TEXT:'Synthetic operator information for testing only, not for publication.',PRIVACY_TEXT:'Synthetic privacy information for testing only, not for publication.'};
 // Synthetic fixtures are test-only, never shipped as site content.
 const raw=(id='TestClip1',extra={})=>({id,broadcaster_id:'123',broadcaster_name:'Test Streamer',title:'Test Fail',language:'de',created_at:new Date(now-2*HOUR).toISOString(),view_count:100,duration:20,video_id:'99',vod_offset:20,...extra});
 const norm=(id,extra)=>normalize(raw(id,extra),now);

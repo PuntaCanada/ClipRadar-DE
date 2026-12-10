@@ -1,3 +1,4 @@
+import {humorCategory,preferHumor,pilotChannels} from './quality.mjs';
 export const HOUR = 3600000;
 export const TTL = 24 * HOUR;
 export const WINDOWS = {day:24,week:168,month:720,all:null};
@@ -15,16 +16,10 @@ export function retryTime(headers,now){
 export const validId = x => typeof x === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(x);
 const numeric = x => typeof x === 'string' && /^\d{1,30}$/.test(x);
 export const escape = x => String(x ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export function category(title){
-  if(/\b(fails?|rage|pech|missgeschick|verloren|ausraster|daneben|verpeilt|falsch gedrückt|selbsttor)\b/iu.test(title)) return 'Fails';
-  if(/\b(versprecher|verhaspelt|verlesen|falsch verstanden|wortwitz)\b/iu.test(title)) return 'Versprecher-Hinweis';
-  if(/\b(lachflash|lachanfall|lachkrampf|musste lachen|kann nicht mehr|hahaha+|haha)\b/iu.test(title)||/😂|🤣/u.test(title)) return 'Lachmoment-Hinweis';
-  if(/\b(lol|lmao|lustig|witzig|wtf|absurd|unerwartet|plot twist|ohne kontext)\b/iu.test(title)) return 'Humor-Hinweis';
-  return 'Unsortiert';
-}
+export const category=humorCategory;
 export function thumbnail(value){
   if(typeof value!=='string'||value.length>500)return null;
-  try{const u=new URL(value);return u.protocol==='https:'&&/^clips-media-assets\d*\.twitch\.tv$/.test(u.hostname)&&!u.port&&!u.username&&!u.password&&!u.search&&!u.hash&&/\.(?:jpg|jpeg|png|webp)$/i.test(u.pathname)?u.href:null;}catch{return null;}
+  try{const u=new URL(value);return u.protocol==='https:'&&(/^clips-media-assets\d*\.twitch\.tv$/.test(u.hostname)||(u.hostname==='static-cdn.jtvnw.net'&&/^\/(?:twitch-clips|twitch-video-assets)\//.test(u.pathname)))&&!u.port&&!u.username&&!u.password&&!u.search&&!u.hash&&/\.(?:jpg|jpeg|png|webp)$/i.test(u.pathname)?u.href:null;}catch{return null;}
 }
 export function normalize(raw, now){
   if(!raw || !validId(raw.id)|| !numeric(raw.broadcaster_id)||raw.language!=='de'|| typeof raw.title!=='string'||typeof raw.broadcaster_name!=='string') return null;
@@ -78,6 +73,9 @@ export function embedUrl(id,host){
   return 'https://clips.twitch.tv/embed?'+new URLSearchParams({clip:id,parent:host,autoplay:'false'});
 }
 export async function collect(env,{fetcher=(...args)=>globalThis.fetch(...args),now=Date.now(),previous=null}={}){
+  const pilot=env.INGEST_MODE==='private-pilot';
+  const approvedIds=pilot?pilotChannels(env):null;
+  if(pilot&&!approvedIds.length)throw Error('pilot configuration');
   if(!env.TWITCH_CLIENT_ID||!env.TWITCH_CLIENT_SECRET)throw Error('configuration');
   const tokenRes=await fetcher('https://id.twitch.tv/oauth2/token',{method:'POST',body:new URLSearchParams({client_id:env.TWITCH_CLIENT_ID,client_secret:env.TWITCH_CLIENT_SECRET,grant_type:'client_credentials'}),redirect:'error'});
   if(!tokenRes.ok){const error=Error('oauth '+tokenRes.status);if(tokenRes.status===429)error.retryAt=retryTime(tokenRes.headers,now);throw error;}
@@ -92,7 +90,7 @@ export async function collect(env,{fetcher=(...args)=>globalThis.fetch(...args),
     if(!res.ok)throw Error('helix '+res.status);
     const json=await res.json();if(!Array.isArray(json.data))throw Error('helix schema');return withCursor?json:json.data;
   }
-  const fixed=[...new Set(String(env.TWITCH_CHANNEL_IDS||'').split(/[\s,]+/).filter(numeric))];
+  const fixed=pilot?approvedIds:[...new Set(String(env.TWITCH_CHANNEL_IDS||'').split(/[\s,]+/).filter(numeric))];
   const prev=fresh(previous,now);
   let discoveryFailures=0,live=[],discoveredAt=prev?.discoveredAt??null;
   if(!fixed.length&&(!Number.isFinite(discoveredAt)||now-discoveredAt>=DISCOVERY_INTERVAL||!prev?.pool?.length)){
@@ -102,7 +100,7 @@ export async function collect(env,{fetcher=(...args)=>globalThis.fetch(...args),
   }
   const discovered=live.filter(x=>x.language==='de'&&numeric(x.user_id)).map(x=>x.user_id);
   const pool=(fixed.length?fixed:[...new Set([...(prev?.pool||[]).filter(numeric),...discovered])].slice(-MAX_POOL)).filter(id=>!blocked({channel:id},env)).slice(0,MAX_POOL);
-  const recent=rotate(pool,prev?.recentCursor,6),deep=rotate(pool,prev?.deepCursor,2);
+  const recent=rotate(pool,prev?.recentCursor,6),deep=rotate(pool,prev?.deepCursor,pilot?0:2);
   const channels=[...new Set([...recent.ids,...deep.ids])];
   const raw=[];let failures=discoveryFailures,successes=0;
   for(const id of channels){
@@ -115,10 +113,10 @@ export async function collect(env,{fetcher=(...args)=>globalThis.fetch(...args),
   }
   if(failures&&!successes&&channels.length&&!retryAt)throw Error('all clip requests failed');
   // Previously visible clips are revalidated by exact ID, never inferred deleted from a ranking omission.
-  const prevMap=new Map((prev?.clips||[]).map(c=>[c.id,c]));
-  const seen=new Set(raw.map(c=>c.id));const pending=[...prevMap.keys()].filter(id=>validId(id)&&!seen.has(id)&&!blocked(prevMap.get(id),env)).slice(0,240);
+  const prevMap=new Map((prev?.clips||[]).filter(c=>!pilot||(approvedIds.includes(c.channel)&&c.created>=now-168*HOUR)).map(c=>[c.id,c]));
+  const seen=new Set(raw.map(c=>c.id));const pending=[...prevMap.keys()].filter(id=>validId(id)&&!seen.has(id)&&!blocked(prevMap.get(id),env)).slice(0,pilot?24:240);
   for(let i=0;i<pending.length;i+=100){const batch=pending.slice(i,i+100);try{const p=new URLSearchParams();for(const id of batch)p.append('id',id);const check=await helix('clips',p);const requested=new Set(batch);for(const x of check){const c=normalize(x,now);if(c&&requested.has(c.id)&&!blocked(c,env))raw.push(c);}}catch{failures++;for(const id of batch){const c=prevMap.get(id);const checkedAt=c.checkedAt??prev.fetchedAt;if(now-checkedAt<TTL&&checkedAt<=now)raw.push({...c,checkedAt});}}}
   const ranked=dedupe(raw).map(c=>{const old=prevMap.get(c.id);return {...c,score:c.checkedAt===now?viral(c,old,now,old?.checkedAt??prev?.fetchedAt):Number.isFinite(c.score)?c.score:viral(c,null,now,undefined)};});
-  const clips=selectRanked(ranked,now);
+  const clips=pilot?preferHumor(ranked.filter(c=>approvedIds.includes(c.channel)&&c.created>=now-168*HOUR&&c.created<=now),24):selectRanked(ranked,now);
   return {fetchedAt:now,clips,pool,channels:channels.length,requests,failures,successes,retryAt,discoveredAt,recentCursor:retryAt?prev?.recentCursor??null:recent.next,deepCursor:retryAt?prev?.deepCursor??null:deep.next};
 }
