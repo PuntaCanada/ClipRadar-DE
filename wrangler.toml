@@ -13,7 +13,7 @@ run_worker_first = true
 binding = "CLIPS"
 id = "ae99ecd6e23243b38b7ac0a7c878e7a7"
 [triggers]
-crons = ["17 * * * *"]
+crons = []
 [vars]
 TWITCH_CHANNEL_IDS = ""
 BLOCKED_CLIPS = ""
