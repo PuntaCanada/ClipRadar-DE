@@ -6,10 +6,10 @@ const approved={INGEST_MODE:'full',RELEASE_APPROVED:'true',INGEST_ENABLED:'true'
 // Synthetic fixtures are test-only, never shipped as site content.
 const raw=(id='TestClip1',extra={})=>({id,broadcaster_id:'123',broadcaster_name:'Test Streamer',title:'Test Fail',language:'de',created_at:new Date(now-2*HOUR).toISOString(),view_count:100,duration:20,video_id:'99',vod_offset:20,...extra});
 const norm=(id,extra)=>normalize(raw(id,extra),now);
-const env={TWITCH_CLIENT_ID:'test-client',TWITCH_CLIENT_SECRET:'test-secret',TWITCH_CHANNEL_IDS:'123'};
+const env={TWITCH_CLIENT_ID:'test-client',TWITCH_CLIENT_SECRET:'test-secret',TWITCH_CHANNEL_IDS:'123',INGEST_MODE:'full'};
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}});
 const mock=(handler)=>async(url,opts)=>{const u=new URL(url);if(u.hostname==='id.twitch.tv'){assert.equal(opts.method,'POST');assert.equal(opts.body.get('grant_type'),'client_credentials');return json({access_token:'test-token'});}assert.equal(u.hostname,'api.twitch.tv');assert.equal(opts.headers.Authorization,'Bearer test-token');return handler(u);};
-function memoryKV(initial={}){const values=new Map(Object.entries(initial));return {values,async get(k){return values.get(k)??null;},async put(k,v,o){assert.equal(o.expirationTtl,86400);values.set(k,JSON.parse(v));}};}
+function memoryKV(initial={}){const values=new Map(Object.entries(initial));return {values,async get(k){return values.get(k)??null;},async put(k,v,o){const value=JSON.parse(v);if(k==='snapshot'){assert.equal(o.expiration,Math.floor((value.fetchedAt+TTL)/1000));assert.equal(o.expirationTtl,undefined);}else assert.equal(o.expirationTtl,86400);values.set(k,value);}};}
 test('stable source ID despite title or view changes',()=>{assert.equal(norm('AbC-1').id,norm('AbC-1',{title:'Changed',view_count:900}).id);assert.notEqual(norm('AbC-1').id,norm('abc-1').id);});
 test('invalid IDs, non-German clips and bad metadata rejected',()=>{for(const r of [raw('bad<script>'),raw('x',{language:'en'}),raw('x',{view_count:-1}),raw('x',{created_at:'invalid'}),raw('x',{broadcaster_id:'javascript:'})])assert.equal(normalize(r,now),null);});
 test('duplicate exact IDs and highly overlapping VOD segments',()=>{const rows=[norm('A'),norm('A',{view_count:200}),norm('B',{vod_offset:21}),norm('C',{vod_offset:50}),norm('D',{video_id:'',vod_offset:null})];assert.deepEqual(dedupe(rows).map(c=>c.id),['A','C','D']);});
@@ -50,3 +50,42 @@ test('legal routes protected by default; approved legal content is escaped and l
 test('authenticated diagnostics reports KV failure without exposing exception',async()=>{const origin='https://example.test',env={...approved,CLIPS:{get:async()=>{throw Error('sensitive backend error')},put:async()=>{}}};const r=await worker.fetch(new Request(origin+'/_status',{headers:{Authorization:'Basic '+btoa('preview:'+approved.PREVIEW_PASSWORD)}}),env);const txt=await r.text();assert.ok(!txt.includes('sensitive backend error'));assert.equal(JSON.parse(txt).kvReadable,false);});
 
 test('previous clip expired at the individual deadline is not queried or copied',async()=>{const old={...norm('Expired'),checkedAt:now-TTL};const ids=[];const s=await collect(env,{now,previous:{fetchedAt:now-HOUR,clips:[old]},fetcher:mock(u=>{ids.push(...u.searchParams.getAll('id'));return json({data:[]});})});assert.deepEqual(ids,[]);assert.deepEqual(s.clips,[]);});
+
+test('refresh stamps exact scope and does not carry a previous unscoped or mismatched snapshot',async()=>{
+ const ids=[];const previous={fetchedAt:now-HOUR,scope:'private-pilot:123',pool:['123'],clips:[norm('Old')]};const CLIPS=memoryKV({snapshot:previous});
+ const result=await refresh({...env,CLIPS},{now,fetcher:mock(u=>{ids.push(...u.searchParams.getAll('id'));return json({data:[raw('New')]});})});
+ assert.equal(result.scope,'full:123');assert.deepEqual(ids,[]);assert.deepEqual(result.clips.map(c=>c.id),['New']);
+});
+test('pilot display rejects legacy and full-mode snapshots, changed allowlists and out-of-scope channels',async()=>{
+ const t=Date.now(),origin='https://example.test',password=approved.PREVIEW_PASSWORD;
+ const clip={...norm('Allowed'),created:t-HOUR,checkedAt:t,score:1};
+ const pilot={...approved,INGEST_MODE:'private-pilot',SITE_PUBLIC:'false',RELEASE_APPROVED:'false',TWITCH_CHANNEL_IDS:'123',CLIPS:memoryKV()};
+ const auth={Authorization:'Basic '+btoa('preview:'+password)};
+ const base={fetchedAt:t,pool:['123'],channels:1,clips:[clip]};
+ for(const snapshot of [base,{...base,scope:'full:123'},{...base,scope:'private-pilot:456'},{...base,scope:'private-pilot:123',pool:['999']},{...base,scope:'private-pilot:123',clips:[{...clip,channel:'999'}]}]){
+  pilot.CLIPS.values.set('snapshot',snapshot);
+  const html=await (await worker.fetch(new Request(origin+'/',{headers:auth}),pilot)).text();
+  assert.ok(!html.includes('data-id="Allowed"'));
+ }
+ pilot.CLIPS.values.set('snapshot',{...base,scope:'private-pilot:123'});
+ const html=await (await worker.fetch(new Request(origin+'/',{headers:auth}),pilot)).text();
+ assert.ok(html.includes('data-id="Allowed"'));assert.ok(html.includes('data-expires="'+(t+TTL)+'"'));
+ for(const flags of [{INGEST_ENABLED:'false'},{DATA_USE_APPROVED:'false'},{BLOCKED_CLIPS:'Allowed'},{BLOCKED_CHANNELS:'123'}]){
+  assert.ok(!(await (await worker.fetch(new Request(origin+'/',{headers:auth}),{...pilot,...flags})).text()).includes('data-id="Allowed"'));
+ }
+});
+test('public full-mode refuses a private pilot snapshot even with public release flags',async()=>{
+ const t=Date.now(),origin='https://example.test',clip={...norm('PrivateOnly'),created:t-HOUR,checkedAt:t,score:1};
+ const live={...approved,TWITCH_CHANNEL_IDS:'123',SITE_PUBLIC:'true',SITE_ORIGIN:origin,CLIPS:memoryKV({snapshot:{fetchedAt:t,scope:'private-pilot:123',pool:['123'],clips:[clip],channels:1}})};
+ assert.ok(!(await (await worker.fetch(new Request(origin+'/'),live)).text()).includes('data-id="PrivateOnly"'));
+ live.CLIPS.values.set('snapshot',{fetchedAt:t,scope:'full:123',pool:['123'],clips:[clip],channels:1});
+ assert.ok((await (await worker.fetch(new Request(origin+'/'),live)).text()).includes('data-id="PrivateOnly"'));
+});
+test('diagnostic counts follow the same scope and stop flags as the protected display',async()=>{
+ const t=Date.now(),origin='https://example.test',auth={Authorization:'Basic '+btoa('preview:'+approved.PREVIEW_PASSWORD)};
+ const clip={...norm('Allowed'),created:t-HOUR,checkedAt:t,score:1},snapshot={fetchedAt:t,scope:'private-pilot:123',pool:['123'],clips:[clip],channels:1};
+ const pilot={...approved,INGEST_MODE:'private-pilot',SITE_PUBLIC:'false',RELEASE_APPROVED:'false',TWITCH_CHANNEL_IDS:'123',CLIPS:memoryKV({snapshot})};
+ const get=async e=>JSON.parse(await (await worker.fetch(new Request(origin+'/_status',{headers:auth}),e)).text());
+ assert.equal((await get(pilot)).source.visibleClips,1);assert.equal((await get({...pilot,TWITCH_CHANNEL_IDS:'456'})).source.visibleClips,0);
+ assert.equal((await get({...pilot,DATA_USE_APPROVED:'false'})).source.visibleClips,0);
+});

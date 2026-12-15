@@ -1,20 +1,22 @@
-import {collect,TTL} from './core.mjs';
+import {collect,TTL,snapshotScope,scopedSnapshot} from './core.mjs';
 import {render} from './render.mjs';
 import {privatePilotReady} from './quality.mjs';
 import {oauthTest} from './oauth-test.mjs';
 import {clipTest} from './clip-test.mjs';
-import {publicOrigin,diagnostics,legalPage} from './release.mjs';
+import {publicOrigin,diagnostics,legalPage,readableSnapshot} from './release.mjs';
 export {publicOrigin} from './release.mjs';
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://*.twitch.tv https://static-cdn.jtvnw.net; manifest-src 'self'; frame-src https://clips.twitch.tv; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','permissions-policy':'camera=(), microphone=(), geolocation=()','cache-control':'no-store'};
 export async function refresh(env,deps={}){
- const now=deps.now??Date.now();
+ const now=deps.now??Date.now(),scope=snapshotScope(env);
+ if(!scope)return null;
  try{
   const status=await env.CLIPS.get('status','json');
   const slot=Math.floor(now/3600000);
   if(status?.slot===slot||status?.retryAt>now)return null;
-  const previous=await env.CLIPS.get('snapshot','json');
-  const result=await collect(env,{...deps,now,previous});
-  await env.CLIPS.put('snapshot',JSON.stringify(result),{expirationTtl:TTL/1000});
+  const previous=scopedSnapshot(await env.CLIPS.get('snapshot','json'),env,now);
+  const result={...await collect(env,{...deps,now,previous}),scope};
+  // Absolute expiry measured from the start of the API run, not the later KV write.
+  await env.CLIPS.put('snapshot',JSON.stringify(result),{expiration:Math.floor((now+TTL)/1000)});
   await env.CLIPS.put('status',JSON.stringify({state:result.retryAt?'limited':result.failures?'partial':'ok',at:now,slot,retryAt:result.retryAt,requests:result.requests,channels:result.channels}),{expirationTtl:TTL/1000});
   return result;
  }catch(error){
@@ -50,6 +52,6 @@ export default {
   if(['/impressum','/datenschutz'].includes(url.pathname))return response(legalPage(url.pathname,env,isPublic),200,{'content-type':'text/html; charset=utf-8'});
   if(url.pathname!=='/')return response('Not found',404);
   let snapshot=null,status=null;try{[snapshot,status]=await Promise.all([env.CLIPS.get('snapshot','json'),env.CLIPS.get('status','json')]);}catch{status={state:'error'};}
-  return new Response(request.method==='HEAD'?null:render(snapshot,status,{...env,SITE_PUBLIC:String(isPublic),SITE_ORIGIN:origin},Date.now(),url),{headers:{...headers,'content-type':'text/html; charset=utf-8'}});
+  return new Response(request.method==='HEAD'?null:render(readableSnapshot(env,snapshot),status,{...env,SITE_PUBLIC:String(isPublic),SITE_ORIGIN:origin},Date.now(),url),{headers:{...headers,'content-type':'text/html; charset=utf-8'}});
  }
 };

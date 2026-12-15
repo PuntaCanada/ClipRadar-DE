@@ -63,6 +63,22 @@ export function selectRanked(rows,now,limit=240){
 export function fresh(snapshot,now=Date.now()){
   return snapshot&&Number.isFinite(snapshot.fetchedAt)&&snapshot.fetchedAt<=now&&now-snapshot.fetchedAt<TTL&&Array.isArray(snapshot.clips)?snapshot:null;
 }
+// A snapshot is usable only under the exact configured collection scope.
+export function snapshotScope(env){
+  if(env.INGEST_MODE==='private-pilot'){const ids=pilotChannels(env);return ids.length?'private-pilot:'+ids.sort().join(','):null;}
+  if(env.INGEST_MODE==='full')return 'full:'+ [...new Set(String(env.TWITCH_CHANNEL_IDS||'').split(/[\s,]+/).filter(numeric))].sort().join(',');
+  return null;
+}
+export function scopedSnapshot(snapshot,env,now=Date.now()){
+  const scope=snapshotScope(env),s=fresh(snapshot,now);
+  if(!scope||!s||s.scope!==scope)return null;
+  if(env.INGEST_MODE==='private-pilot'){
+    const ids=new Set(pilotChannels(env));
+    if(!Array.isArray(s.pool)||s.pool.some(id=>!ids.has(id))||s.clips.some(c=>!ids.has(c?.channel)))return null;
+    return {...s,clips:s.clips.filter(c=>Number.isFinite(c.created)&&c.created>=now-168*HOUR&&c.created<=now)};
+  }
+  return s;
+}
 export function blocked(c,env){
   const ids=new Set(String(env.BLOCKED_CLIPS||'').split(/[\s,]+/));
   const channels=new Set(String(env.BLOCKED_CHANNELS||'').split(/[\s,]+/));

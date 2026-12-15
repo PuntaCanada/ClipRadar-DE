@@ -1,4 +1,4 @@
-import {escape as e,fresh,blocked,TTL} from './core.mjs';
+import {escape as e,scopedSnapshot,blocked,TTL} from './core.mjs';
 import {privatePilotReady} from './quality.mjs';
 const present=v=>typeof v==='string'&&v.trim().length>0;
 const legal=v=>present(v)&&v.trim().length>=40&&v.length<=20000;
@@ -10,8 +10,12 @@ export function releaseChecks(env){
  return {origin:!!configuredOrigin(env),previewPassword:typeof env.PREVIEW_PASSWORD==='string'&&env.PREVIEW_PASSWORD.length>=24,twitchCredentials:present(env.TWITCH_CLIENT_ID)&&present(env.TWITCH_CLIENT_SECRET),kvBinding:typeof env.CLIPS?.get==='function'&&typeof env.CLIPS?.put==='function',ingestionEnabled:env.INGEST_ENABLED==='true',dataUseApproved:env.DATA_USE_APPROVED==='true',contact:contact(env.CONTACT_EMAIL),imprint:legal(env.IMPRINT_TEXT),privacy:legal(env.PRIVACY_TEXT),approved:env.RELEASE_APPROVED==='true'};
 }
 export function publicOrigin(env){return env.INGEST_MODE==='full'&&env.SITE_PUBLIC==='true'&&Object.values(releaseChecks(env)).every(Boolean)?configuredOrigin(env):null;}
+export function readableSnapshot(env,snapshot,now=Date.now()){
+ if(env.INGEST_ENABLED!=='true'||env.DATA_USE_APPROVED!=='true'||!(privatePilotReady(env)||publicOrigin(env)))return null;
+ return scopedSnapshot(snapshot,env,now);
+}
 export function diagnostics(env,snapshot,status,now=Date.now(),kvReadable=true){
- const s=fresh(snapshot,now),checks=releaseChecks(env);
+ const s=readableSnapshot(env,snapshot,now),checks=releaseChecks(env);
  const ingestionMode=env.INGEST_MODE==='private-pilot'?'private-pilot':env.INGEST_MODE==='full'?'full':'off';
  const runnable=privatePilotReady(env)||!!publicOrigin(env);
  const clips=(s?.clips||[]).filter(c=>{const t=c.checkedAt??s.fetchedAt;return Number.isFinite(t)&&t<=now&&now-t<TTL&&!blocked(c,env);});
