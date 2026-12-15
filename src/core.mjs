@@ -2,7 +2,7 @@ import {humorCategory,preferHumor,pilotChannels} from './quality.mjs';
 export const HOUR = 3600000;
 export const TTL = 24 * HOUR;
 export const WINDOWS = {day:24,week:168,month:720,all:null};
-export const MAX_REQUESTS=24, MAX_POOL=600, DISCOVERY_INTERVAL=3*HOUR;
+export const MAX_REQUESTS=24, MAX_POOL=600;
 export function rotate(pool,cursor,count){
   const start=pool.indexOf(cursor);const i=start<0?0:start;
   const ids=Array.from({length:Math.min(count,pool.length)},(_,j)=>pool[(i+j)%pool.length]);
@@ -92,14 +92,15 @@ export async function collect(env,{fetcher=(...args)=>globalThis.fetch(...args),
   }
   const fixed=pilot?approvedIds:[...new Set(String(env.TWITCH_CHANNEL_IDS||'').split(/[\s,]+/).filter(numeric))];
   const prev=fresh(previous,now);
-  let discoveryFailures=0,live=[],discoveredAt=prev?.discoveredAt??null;
-  if(!fixed.length&&(!Number.isFinite(discoveredAt)||now-discoveredAt>=DISCOVERY_INTERVAL||!prev?.pool?.length)){
+  let discoveryFailures=0,live=[],discoveredAt=null;
+  // Do not renew the lifetime of API-derived channel IDs without new discovery.
+  if(!fixed.length){
     try{const page=await helix('streams',{language:'de',first:'100'},true);live=page.data;discoveredAt=now;
       if(page.pagination?.cursor){try{live.push(...await helix('streams',{language:'de',first:'100',after:page.pagination.cursor}));}catch{discoveryFailures++;}}
-    }catch{discoveryFailures++;if(!prev?.pool?.length&&!retryAt)throw Error('stream discovery failed');}
+    }catch{discoveryFailures++;if(!retryAt)throw Error('stream discovery failed');}
   }
   const discovered=live.filter(x=>x.language==='de'&&numeric(x.user_id)).map(x=>x.user_id);
-  const pool=(fixed.length?fixed:[...new Set([...(prev?.pool||[]).filter(numeric),...discovered])].slice(-MAX_POOL)).filter(id=>!blocked({channel:id},env)).slice(0,MAX_POOL);
+  const pool=(fixed.length?fixed:[...new Set(discovered)]).filter(id=>!blocked({channel:id},env)).slice(0,MAX_POOL);
   const recent=rotate(pool,prev?.recentCursor,6),deep=rotate(pool,prev?.deepCursor,pilot?0:2);
   const channels=[...new Set([...recent.ids,...deep.ids])];
   const raw=[];let failures=discoveryFailures,successes=0;
@@ -113,10 +114,10 @@ export async function collect(env,{fetcher=(...args)=>globalThis.fetch(...args),
   }
   if(failures&&!successes&&channels.length&&!retryAt)throw Error('all clip requests failed');
   // Previously visible clips are revalidated by exact ID, never inferred deleted from a ranking omission.
-  const prevMap=new Map((prev?.clips||[]).filter(c=>!pilot||(approvedIds.includes(c.channel)&&c.created>=now-168*HOUR)).map(c=>[c.id,c]));
+  const prevMap=new Map((prev?.clips||[]).filter(c=>{const t=c.checkedAt??prev.fetchedAt;return Number.isFinite(t)&&t<=now&&now-t<TTL&&(!pilot||(approvedIds.includes(c.channel)&&c.created>=now-168*HOUR));}).map(c=>[c.id,c]));
   const seen=new Set(raw.map(c=>c.id));const pending=[...prevMap.keys()].filter(id=>validId(id)&&!seen.has(id)&&!blocked(prevMap.get(id),env)).slice(0,pilot?24:240);
-  for(let i=0;i<pending.length;i+=100){const batch=pending.slice(i,i+100);try{const p=new URLSearchParams();for(const id of batch)p.append('id',id);const check=await helix('clips',p);const requested=new Set(batch);for(const x of check){const c=normalize(x,now);if(c&&requested.has(c.id)&&!blocked(c,env))raw.push(c);}}catch{failures++;for(const id of batch){const c=prevMap.get(id);const checkedAt=c.checkedAt??prev.fetchedAt;if(now-checkedAt<TTL&&checkedAt<=now)raw.push({...c,checkedAt});}}}
+  for(let i=0;i<pending.length;i+=100){const batch=pending.slice(i,i+100);try{const p=new URLSearchParams();for(const id of batch)p.append('id',id);const check=await helix('clips',p);const requested=new Set(batch);for(const x of check){const c=normalize(x,now);if(c&&requested.has(c.id)&&!blocked(c,env))raw.push(c);}}catch{failures++;}}
   const ranked=dedupe(raw).map(c=>{const old=prevMap.get(c.id);return {...c,score:c.checkedAt===now?viral(c,old,now,old?.checkedAt??prev?.fetchedAt):Number.isFinite(c.score)?c.score:viral(c,null,now,undefined)};});
   const clips=pilot?preferHumor(ranked.filter(c=>approvedIds.includes(c.channel)&&c.created>=now-168*HOUR&&c.created<=now),24):selectRanked(ranked,now);
-  return {fetchedAt:now,clips,pool,channels:channels.length,requests,failures,successes,retryAt,discoveredAt,recentCursor:retryAt?prev?.recentCursor??null:recent.next,deepCursor:retryAt?prev?.deepCursor??null:deep.next};
+  return {fetchedAt:now,clips,pool,channels:channels.length,requests,failures,successes,retryAt,discoveredAt,recentCursor:retryAt?(pool.includes(prev?.recentCursor)?prev.recentCursor:null):recent.next,deepCursor:retryAt?(pool.includes(prev?.deepCursor)?prev.deepCursor:null):deep.next};
 }
